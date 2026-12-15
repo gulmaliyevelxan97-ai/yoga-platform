@@ -1,0 +1,90 @@
+name: Publish RESTART to GitHub Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Optional full SHA from source main for a rollback
+        type: string
+        required: false
+  schedule:
+    - cron: '23 */6 * * *'
+
+permissions: {}
+
+concurrency:
+  group: restart-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Read the canonical RESTART repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: gulmaliyevelxan97-ai/yoga-platform
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+          path: source
+
+      - name: Resolve and validate the source revision
+        env:
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+        working-directory: source
+        run: |
+          set -euo pipefail
+          revision="$(git rev-parse HEAD)"
+          if [[ -n "$REQUESTED_SHA" ]]; then
+            [[ "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+            git cat-file -e "$REQUESTED_SHA^{commit}"
+            git merge-base --is-ancestor "$REQUESTED_SHA" "$revision"
+            git checkout --detach "$REQUESTED_SHA"
+          fi
+          printf 'RESTART source commit: %s\n' "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run the RESTART regression tests
+        working-directory: source
+        run: node --test tests/*.test.cjs
+
+      - name: Package public site files
+        working-directory: source
+        run: |
+          set -euo pipefail
+          site="$RUNNER_TEMP/restart-site"
+          mkdir -p "$site"
+          git ls-files -z -- '*.html' '*.css' '*.js' '*.mjs' '*.webmanifest' assets |
+            while IFS= read -r -d '' path; do
+              case "$path" in tests/*|docs/*) continue ;; esac
+              test -f "$path"
+              test ! -L "$path"
+              install -D -m 644 "$path" "$site/$path"
+            done
+          touch "$site/.nojekyll"
+          for path in index.html founder.html app/index.html app/sw.js app/manifest.webmanifest; do
+            test -s "$site/$path"
+          done
+
+      - name: Upload the GitHub Pages artifact
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: ${{ runner.temp }}/restart-site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish under the destination repository URL
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
