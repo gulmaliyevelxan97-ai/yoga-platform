@@ -59,7 +59,7 @@ jobs:
           mkdir -p "$site"
           git ls-files -z -- '*.html' '*.css' '*.js' '*.mjs' '*.webmanifest' assets |
             while IFS= read -r -d '' path; do
-              case "$path" in tests/*|docs/*) continue ;; esac
+              case "$path" in tests/*|docs/*|releases/navigation/studio-template.html) continue ;; esac
               test -f "$path"
               test ! -L "$path"
               install -D -m 644 "$path" "$site/$path"
